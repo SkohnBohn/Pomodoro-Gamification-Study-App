@@ -14,7 +14,10 @@ def show_skilltree(root):
 
     skills = ["SOZ", "SUR", "MATH", "JOURNAL", "TECH", "UNI", "DESIGN"]
     skill_totals = {skill: 0.0 for skill in skills}
-    SKILL_THRESHOLDS = [5, 10, 20, 35, 55, 80, 110, 145, 185, 230, 280, 335]  # Stunden pro Skill-Level
+    SKILL_THRESHOLDS = [
+        5, 10, 20, 35, 55, 80, 110, 145, 185, 230,
+        280, 335, 395, 460, 530, 605, 685, 770, 860, 955,
+    ]  # Stunden pro Skill-Level
     SKILL_EMOJIS = {
         "SOZ": "🧠",
         "SUR": "🎨",
