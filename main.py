@@ -2759,7 +2759,7 @@ class App(ctk.CTk):
             if not at_cap:
                 mk_split_label(stat, [("→ ", False), (f"{next_t}h", True),
                                        (f" LVL {lvl + 1}", False)],
-                                size=12, color=card_text, bg=card_bg).pack(side="right")
+                                size=12, color=card_text, bg=card_bg).pack(side="right", padx=(0, 4))
 
             if has_uncollected:
                 pending = lvl - conf_lvl
