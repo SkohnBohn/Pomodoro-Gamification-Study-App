@@ -4291,9 +4291,10 @@ class App(ctk.CTk):
 
                 row_h = 16
                 dot_c.configure(height=max(12, len(rows) * row_h))
+                # Left-aligned, like wrapped text continuing on the next
+                # line — not re-centered per row.
                 for ri, row in enumerate(rows):
-                    row_w = sum(w for _, w in row)
-                    x = (W - row_w) // 2
+                    x = sz // 2
                     cy = ri * row_h + row_h // 2
                     for el, el_w in row:
                         if el == "circle":
