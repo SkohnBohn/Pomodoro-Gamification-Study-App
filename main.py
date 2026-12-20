@@ -509,6 +509,17 @@ class App(ctk.CTk):
         self.configure(fg_color=BG)
         self.bind("<Control-q>", lambda _: self.destroy())
 
+        # macOS doesn't wire up a minimized Tk window's Dock icon to restore
+        # it by default — clicking the icon sends the "Reopen" Apple Event,
+        # which Tk otherwise ignores, leaving the window stuck minimized.
+        try:
+            self.createcommand(
+                "::tk::mac::ReopenApplication",
+                lambda: (self.deiconify(), self.lift(), self.focus_force()),
+            )
+        except Exception:
+            pass
+
         self._dnd_ready = False
         if TkinterDnD is not None:
             try:
