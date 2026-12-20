@@ -1863,8 +1863,41 @@ class App(ctk.CTk):
         left.pack(side="left", fill="both", expand=True, padx=(8, 10))
 
         self._mode_state = "Pomodoro"
+        # True while viewing the *other* mode than the one with the
+        # running/paused session — the ring shows "ERROR" instead of a
+        # fresh timer, so switching never discards or resets that session.
+        self._mode_away = False
+        self._auto_paused_for_switch = False
 
         def _set_mode(mode):
+            if self.running and mode != self.timer_mode:
+                # Leaving the session's own mode: pause it (unless the user
+                # had already paused it themselves) and show a placeholder
+                # instead of a fresh/reset timer for the other mode.
+                if not self.paused:
+                    self._on_pause()
+                    self._auto_paused_for_switch = True
+                self._mode_away = True
+                self._mode_state = mode
+                _refresh_mode_btns()
+                self.ring.update_ring(0, "ERROR")
+                self._lap_lbl.place_forget()
+                self.pause_btn.configure(state="disabled")
+                self.stop_btn.configure(state="disabled")
+                return
+            if self._mode_away and mode == self.timer_mode:
+                # Back on the session's own mode: resume right where it was.
+                self._mode_away = False
+                self._mode_state = mode
+                _refresh_mode_btns()
+                if self._auto_paused_for_switch and self.paused:
+                    self._on_pause()
+                self._auto_paused_for_switch = False
+                self.pause_btn.configure(state="normal")
+                self.stop_btn.configure(state="normal")
+                return
+            if self.running:
+                return  # already on the running session's own mode
             self._mode_state = mode
             _refresh_mode_btns()
             self._on_mode_change(mode)
