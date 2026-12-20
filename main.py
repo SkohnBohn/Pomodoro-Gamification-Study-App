@@ -5670,13 +5670,20 @@ class App(ctk.CTk):
             sk_card.pack(fill="x", padx=16, pady=(0, 8))
             sec_title(sk_card, "Skills")
             pills = ctk.CTkFrame(sk_card, fg_color="transparent")
-            pills.pack(fill="x", padx=14, pady=(0, 14))
+            if hide_numbers():
+                pills.pack(padx=14, pady=(0, 14))
+            else:
+                pills.pack(fill="x", padx=14, pady=(0, 14))
             for sk, mins in sorted(d["skill_breakdown"].items(), key=lambda x: -x[1]):
                 pill = ctk.CTkFrame(pills, fg_color=CARD, corner_radius=12)
                 pill.pack(side="left", padx=(0, 6), pady=2)
-                mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
-                                size=12, weight="bold", color=_skill_color(sk),
-                                bg=CARD).pack(padx=10, pady=5)
+                if hide_numbers():
+                    mk_label(pill, sk, size=12, weight="bold",
+                             color=_skill_color(sk)).pack(padx=10, pady=5)
+                else:
+                    mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
+                                    size=12, weight="bold", color=_skill_color(sk),
+                                    bg=CARD).pack(padx=10, pady=5)
 
         # ── Daily average + percentile ruler ─────────────────────────────────
         avg_card = mk_card(sc)
@@ -6149,13 +6156,20 @@ class App(ctk.CTk):
             sk_card.pack(fill="x", padx=16, pady=(0, 8))
             sec_title(sk_card, "Skills")
             pills = ctk.CTkFrame(sk_card, fg_color="transparent")
-            pills.pack(fill="x", padx=14, pady=(0, 14))
+            if hide_numbers():
+                pills.pack(padx=14, pady=(0, 14))
+            else:
+                pills.pack(fill="x", padx=14, pady=(0, 14))
             for sk, mins in sorted(d["skill_breakdown"].items(), key=lambda x: -x[1]):
                 pill = ctk.CTkFrame(pills, fg_color=CARD, corner_radius=12)
                 pill.pack(side="left", padx=(0, 6), pady=2)
-                mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
-                                size=12, weight="bold", color=_skill_color(sk),
-                                bg=CARD).pack(padx=10, pady=5)
+                if hide_numbers():
+                    mk_label(pill, sk, size=12, weight="bold",
+                             color=_skill_color(sk)).pack(padx=10, pady=5)
+                else:
+                    mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
+                                    size=12, weight="bold", color=_skill_color(sk),
+                                    bg=CARD).pack(padx=10, pady=5)
 
         # ── Period average + percentile ruler ────────────────────────────────
         avg_card = mk_card(sc)
