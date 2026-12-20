@@ -4265,36 +4265,46 @@ class App(ctk.CTk):
                 if length < 1 or W < 4:
                     return
                 sz, gap, sep_w, sep_gap = 8, 4, 1, 6
-                # step per circle; after every 7 add a separator slot
                 circle_step = sz + gap
-                # estimate how many circles fit (rough: ignore separators first)
-                max_circles = min(length, (W - 20) // circle_step)
-                # build list of elements: each is ("circle", week_index) or "sep"
+                avail_w = max(circle_step, W - 20)
+
+                # Every streak day, with a separator tick every 7 days — the
+                # full list, never truncated; rows wrap instead of cutting off.
                 elements = []
-                for di in range(max_circles):
-                    elements.append("circle")
-                    if (di + 1) % 7 == 0 and di + 1 < max_circles:
-                        elements.append("sep")
-                # total width
-                total_w = (elements.count("circle") * circle_step
-                           + elements.count("sep") * (sep_w + sep_gap * 2))
-                x = (W - total_w) // 2
-                cy = 6
+                for di in range(length):
+                    elements.append(("circle", circle_step))
+                    if (di + 1) % 7 == 0 and di + 1 < length:
+                        elements.append(("sep", sep_w + sep_gap * 2))
+
+                rows, cur_row, cur_w = [], [], 0
                 for el in elements:
-                    if el == "circle":
-                        dot_c.create_oval(x, cy - sz // 2, x + sz, cy + sz // 2,
-                                          fill="", outline=_CIRCLE_CLR, width=1.5)
-                        x += circle_step
-                    else:
-                        x += sep_gap
-                        dot_c.create_line(x, cy - 4, x, cy + 4,
-                                          fill=_SEP_CLR, width=sep_w)
-                        x += sep_w + sep_gap
-                remaining = length - elements.count("circle")
-                if remaining > 0:
-                    dot_c.create_text(W - 2, cy, anchor="e",
-                                      text=f"+{remaining}",
-                                      fill=MUTED, font=("Helvetica", 9))
+                    el_w = el[1]
+                    if cur_row and cur_w + el_w > avail_w:
+                        rows.append(cur_row)
+                        cur_row, cur_w = [], 0
+                    if not cur_row and el[0] == "sep":
+                        continue  # no leading separator on a wrapped row
+                    cur_row.append(el)
+                    cur_w += el_w
+                if cur_row:
+                    rows.append(cur_row)
+
+                row_h = 16
+                dot_c.configure(height=max(12, len(rows) * row_h))
+                for ri, row in enumerate(rows):
+                    row_w = sum(w for _, w in row)
+                    x = (W - row_w) // 2
+                    cy = ri * row_h + row_h // 2
+                    for el, el_w in row:
+                        if el == "circle":
+                            dot_c.create_oval(x, cy - sz // 2, x + sz, cy + sz // 2,
+                                              fill="", outline=_CIRCLE_CLR, width=1.5)
+                            x += el_w
+                        else:
+                            x += sep_gap
+                            dot_c.create_line(x, cy - 4, x, cy + 4,
+                                              fill=_SEP_CLR, width=sep_w)
+                            x += sep_w + sep_gap
             _dots_pending = [None]
             def _draw_dots_debounced(event=None):
                 if _dots_pending[0]:
@@ -5322,10 +5332,7 @@ class App(ctk.CTk):
                         return
                     hit = next(((sk, m) for sk, m, xa, xb in segs if xa <= e.x <= xb), None)
                     if hit:
-                        pct  = hit[1] / ftot * 100
-                        hval = hit[1] / 60
-                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h",
-                                            text_color=num_color(DIM, PANEL))
+                        skill_lbl.configure(text=hit[0], text_color=DIM)
                     else:
                         skill_lbl.configure(text="")
 
@@ -5936,10 +5943,7 @@ class App(ctk.CTk):
                         return
                     hit = next(((sk, m) for sk, m, xa, xb in segs if xa <= e.x <= xb), None)
                     if hit:
-                        pct = hit[1] / ftot * 100
-                        hval = hit[1] / 60
-                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h",
-                                            text_color=num_color(DIM, PANEL))
+                        skill_lbl.configure(text=hit[0], text_color=DIM)
                     else:
                         skill_lbl.configure(text="")
 
