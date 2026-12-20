@@ -1610,17 +1610,21 @@ class App(ctk.CTk):
         """Hide the (now-invisible-anyway) hour hero row and the streak row
         in the sidebar footer when numbers are off, and tighten the
         remaining LVL/progress-bar block into the freed space."""
+        # winfo_ismapped() is unreliable right after construction (a widget
+        # stays unmapped until the next idle/event-loop cycle even though it
+        # is already packed) — winfo_manager() reflects the pack registration
+        # itself, so it is correct immediately.
         hide = hide_numbers()
         if hide:
-            if self._hero_row.winfo_ismapped():
+            if self._hero_row.winfo_manager():
                 self._hero_row.pack_forget()
-            if self._streak_row.winfo_ismapped():
+            if self._streak_row.winfo_manager():
                 self._streak_row.pack_forget()
             self._mid_row.pack_configure(pady=(16, 2))
         else:
-            if not self._hero_row.winfo_ismapped():
+            if not self._hero_row.winfo_manager():
                 self._hero_row.pack(fill="x", before=self._mid_row)
-            if not self._streak_row.winfo_ismapped():
+            if not self._streak_row.winfo_manager():
                 self._streak_row.pack(anchor="center", pady=(6, 0))
             self._mid_row.pack_configure(pady=(10, 2))
 
@@ -4438,10 +4442,14 @@ class App(ctk.CTk):
                 inner.pack(fill="x", padx=20, pady=16)
                 top = ctk.CTkFrame(inner, fg_color="transparent")
                 top.pack(fill="x")
-                mk_label(top, fmt_min_decimal(r0["total_min"]), size=36,
-                         weight="bold", color=DARK).pack(side="left")
-                mk_label(top, fmt_date_short(r0["label"]), size=13, color=MUTED).pack(
-                    side="right", anchor="s", pady=(0, 6))
+                if hide_numbers():
+                    mk_label(top, fmt_date_short(r0["label"]), size=36,
+                             weight="bold", color=DARK).pack(side="left")
+                else:
+                    mk_label(top, fmt_min_decimal(r0["total_min"]), size=36,
+                             weight="bold", color=DARK).pack(side="left")
+                    mk_label(top, fmt_date_short(r0["label"]), size=13, color=MUTED).pack(
+                        side="right", anchor="s", pady=(0, 6))
 
                 bar_host = ctk.CTkFrame(inner, fg_color="transparent", height=10)
                 bar_host.pack(fill="x", pady=(8, 0))
@@ -5360,49 +5368,52 @@ class App(ctk.CTk):
                             _w.bind("<Leave>", _hide)
 
         # ── Streak + Sessions row ─────────────────────────────────────────────
-        row2 = ctk.CTkFrame(sc, fg_color="transparent")
-        row2.pack(fill="x", padx=16, pady=(0, 8))
-        row2.columnconfigure(0, weight=1, uniform="stat")
-        row2.columnconfigure(1, weight=1, uniform="stat")
-        row2.columnconfigure(2, weight=1, uniform="stat")
+        # Pure counts, no h/%, but still "number go up" stat tiles — hidden
+        # entirely (not just color-hidden) when numbers are off.
+        if not hide_numbers():
+            row2 = ctk.CTkFrame(sc, fg_color="transparent")
+            row2.pack(fill="x", padx=16, pady=(0, 8))
+            row2.columnconfigure(0, weight=1, uniform="stat")
+            row2.columnconfigure(1, weight=1, uniform="stat")
+            row2.columnconfigure(2, weight=1, uniform="stat")
 
-        # Streak card
-        s_card = mk_card(row2)
-        s_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
-        s_in = ctk.CTkFrame(s_card, fg_color="transparent")
-        s_in.pack(expand=True, fill="both", padx=10, pady=18)
-        _s_row = ctk.CTkFrame(s_in, fg_color="transparent")
-        _s_row.pack()
-        _flame_path2 = os.path.join(os.path.dirname(__file__), "images", "flame.png")
-        if os.path.exists(_flame_path2):
-            try:
-                _fi2 = Image.open(_flame_path2).resize((28, 28), Image.Resampling.LANCZOS)
-                _flame_img2 = ctk.CTkImage(_fi2, size=(28, 28))
-                ctk.CTkLabel(_s_row, image=_flame_img2, text="").pack(side="left", padx=(0, 6))
-            except Exception:
+            # Streak card
+            s_card = mk_card(row2)
+            s_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+            s_in = ctk.CTkFrame(s_card, fg_color="transparent")
+            s_in.pack(expand=True, fill="both", padx=10, pady=18)
+            _s_row = ctk.CTkFrame(s_in, fg_color="transparent")
+            _s_row.pack()
+            _flame_path2 = os.path.join(os.path.dirname(__file__), "images", "flame.png")
+            if os.path.exists(_flame_path2):
+                try:
+                    _fi2 = Image.open(_flame_path2).resize((28, 28), Image.Resampling.LANCZOS)
+                    _flame_img2 = ctk.CTkImage(_fi2, size=(28, 28))
+                    ctk.CTkLabel(_s_row, image=_flame_img2, text="").pack(side="left", padx=(0, 6))
+                except Exception:
+                    mk_label(_s_row, "🔥", size=28).pack(side="left", padx=(0, 4))
+            else:
                 mk_label(_s_row, "🔥", size=28).pack(side="left", padx=(0, 4))
-        else:
-            mk_label(_s_row, "🔥", size=28).pack(side="left", padx=(0, 4))
-        mk_label(_s_row, str(streak), size=28, weight="bold", color=DARK).pack(side="left")
-        mk_label(s_in, "days in row", size=11, color=MUTED).pack(pady=(4, 0))
+            mk_label(_s_row, str(streak), size=28, weight="bold", color=DARK).pack(side="left")
+            mk_label(s_in, "days in row", size=11, color=MUTED).pack(pady=(4, 0))
 
-        # Days unbeaten card
-        ub = d.get("days_unbeaten", 0)
-        ub_card = mk_card(row2)
-        ub_card.grid(row=0, column=1, sticky="nsew", padx=(5, 5))
-        ub_in = ctk.CTkFrame(ub_card, fg_color="transparent")
-        ub_in.pack(expand=True, fill="both", padx=10, pady=18)
-        mk_label(ub_in, str(ub) if ub else "—", size=28, weight="bold", color=DARK).pack()
-        if ub:
-            mk_label(ub_in, "days unbeaten", size=11, color=MUTED).pack(pady=(4, 0))
+            # Days unbeaten card
+            ub = d.get("days_unbeaten", 0)
+            ub_card = mk_card(row2)
+            ub_card.grid(row=0, column=1, sticky="nsew", padx=(5, 5))
+            ub_in = ctk.CTkFrame(ub_card, fg_color="transparent")
+            ub_in.pack(expand=True, fill="both", padx=10, pady=18)
+            mk_label(ub_in, str(ub) if ub else "—", size=28, weight="bold", color=DARK).pack()
+            if ub:
+                mk_label(ub_in, "days unbeaten", size=11, color=MUTED).pack(pady=(4, 0))
 
-        # Sessions card
-        ss_card = mk_card(row2)
-        ss_card.grid(row=0, column=2, sticky="nsew", padx=(5, 0))
-        ss_in = ctk.CTkFrame(ss_card, fg_color="transparent")
-        ss_in.pack(expand=True, fill="both", padx=10, pady=18)
-        mk_label(ss_in, str(d["sessions"]), size=28, weight="bold", color=DARK).pack()
-        mk_label(ss_in, "sessions", size=11, color=MUTED).pack(pady=(4, 0))
+            # Sessions card
+            ss_card = mk_card(row2)
+            ss_card.grid(row=0, column=2, sticky="nsew", padx=(5, 0))
+            ss_in = ctk.CTkFrame(ss_card, fg_color="transparent")
+            ss_in.pack(expand=True, fill="both", padx=10, pady=18)
+            mk_label(ss_in, str(d["sessions"]), size=28, weight="bold", color=DARK).pack()
+            mk_label(ss_in, "sessions", size=11, color=MUTED).pack(pady=(4, 0))
 
         # ── Timeline canvas ───────────────────────────────────────────────────
         tl_card = mk_card(sc)
