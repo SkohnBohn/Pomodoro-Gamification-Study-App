@@ -19,6 +19,7 @@ _SETTINGS_DEFAULTS = {
     "known_tabs":     [],
     "hidden_stats_elements": [],
     "ambience_slots": [None] * 9,
+    "hide_numbers":   False,
 }
 
 def load_settings() -> dict:

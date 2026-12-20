@@ -348,6 +348,43 @@ def mk_label(parent, text, size=13, weight="normal", color=None, **kw) -> ctk.CT
                         font=_font_cache[key], **kw)
 
 
+def hide_numbers() -> bool:
+    """'Hide numbers' setting: hours/percent values stay in the layout but
+    get painted the same color as the background, so nothing reflows."""
+    return bool(load_settings().get("hide_numbers", False))
+
+
+def num_color(default, bg=None):
+    """Color for a text run that is a number (hours/percent): `default`
+    normally, or invisible (blended into `bg`, or BG if not given) when
+    hide_numbers() is on."""
+    return (bg or BG) if hide_numbers() else default
+
+
+def mk_split_label(parent, parts, size=13, weight="normal", color=None, bg=None, **kw) -> ctk.CTkFrame:
+    """Pack `parts` (list of (text, is_number) tuples) left-to-right as
+    separate labels in one row, so a number segment can be hidden via
+    num_color() without hiding the word segments beside it. Returns the row
+    frame — caller still calls .pack(...)/.grid(...) on it like a label."""
+    row = ctk.CTkFrame(parent, fg_color="transparent")
+    base = color or TEXT
+    for text, is_number in parts:
+        c = num_color(base, bg) if is_number else base
+        mk_label(row, text, size=size, weight=weight, color=c, **kw).pack(side="left")
+    return row
+
+
+def set_split_text(row: ctk.CTkFrame, parts, size=13, weight="normal", color=None, bg=None, **kw):
+    """Rebuild `row` (created by mk_split_label) in place with new `parts` —
+    use for a label that gets re-configured repeatedly instead of recreated."""
+    for w in row.winfo_children():
+        w.destroy()
+    base = color or TEXT
+    for text, is_number in parts:
+        c = num_color(base, bg) if is_number else base
+        mk_label(row, text, size=size, weight=weight, color=c, **kw).pack(side="left")
+
+
 def mk_btn(parent, text, command, width=120, height=40,
            primary=False, danger=False, **kw) -> ctk.CTkButton:
     if primary:
@@ -567,7 +604,7 @@ class App(ctk.CTk):
         ctk.CTkFrame(footer, height=1, fg_color=BORDER).pack(fill="x", pady=(0, 16))
 
         # Hero: total hours big + delta flash
-        hero = ctk.CTkFrame(footer, fg_color="transparent")
+        hero = self._hero_row = ctk.CTkFrame(footer, fg_color="transparent")
         hero.pack(fill="x")
         self._total_lbl = mk_label(hero, "0.0", size=46, weight="bold", color=DARK)
         self._total_lbl.pack(side="left", padx=(4, 0))
@@ -608,14 +645,18 @@ class App(ctk.CTk):
         self._trophy_after_ids: list = []
 
         # Badge + level row
-        mid = ctk.CTkFrame(footer, fg_color="transparent")
+        mid = self._mid_row = ctk.CTkFrame(footer, fg_color="transparent")
         mid.pack(fill="x", pady=(10, 2))
         self._badge_lbl = ctk.CTkLabel(mid, text="")
         self._badge_lbl.pack(side="left")
         lvl_col = ctk.CTkFrame(mid, fg_color="transparent")
         lvl_col.pack(side="left", padx=(8, 0), anchor="center")
-        self._level_lbl = mk_label(lvl_col, "LVL 0", size=15, weight="bold", color=DARK)
-        self._level_lbl.pack(anchor="w")
+        self._lvl_row = ctk.CTkFrame(lvl_col, fg_color="transparent")
+        self._lvl_row.pack(anchor="w")
+        self._level_lbl = mk_label(self._lvl_row, "LVL", size=15, weight="bold", color=DARK)
+        self._level_lbl.pack(side="left")
+        self._level_num_lbl = mk_label(self._lvl_row, "0", size=15, weight="bold", color=DARK)
+        self._level_num_lbl.pack(side="left")
         self._next_lbl = mk_label(lvl_col, "", size=10, color=MUTED)
         self._next_lbl.pack(anchor="w")
 
@@ -623,7 +664,7 @@ class App(ctk.CTk):
         self._lvl_bar.pack(fill="x", pady=(2, 0))
         self._lvl_bar.set(0)
 
-        streak_row = ctk.CTkFrame(footer, fg_color="transparent")
+        streak_row = self._streak_row = ctk.CTkFrame(footer, fg_color="transparent")
         streak_row.pack(anchor="center", pady=(6, 0))
         _flame_path = os.path.join(os.path.dirname(__file__), "images", "flame.png")
         self._streak_flame_lbl = ctk.CTkLabel(streak_row, text="")
@@ -640,6 +681,8 @@ class App(ctk.CTk):
         self._streak_lbl = mk_label(streak_row, "", size=11, color=MUTED)
         self._streak_lbl.pack(side="left")
         self._prev_streak = 0
+
+        self._apply_hide_numbers_layout()
 
         self._prev_total = 0.0  # for delta calculation
 
@@ -1334,6 +1377,52 @@ class App(ctk.CTk):
             hide_badge_sq.bind("<Button-1>", _toggle_hide_badge)
             hide_badge_row.winfo_children()[-1].bind("<Button-1>", _toggle_hide_badge)
 
+            hide_num_row = ctk.CTkFrame(f, fg_color="transparent")
+            hide_num_row.pack(anchor="w", pady=5)
+            hide_num_sq = tk.Canvas(hide_num_row, width=13, height=13, highlightthickness=0, bg=BG)
+            hide_num_sq.pack(side="left", padx=(0, 10))
+            mk_label(hide_num_row, "Hide numbers (hours & percentages)", size=13, color=TEXT).pack(side="left")
+
+            def _draw_hide_num():
+                hide_num_sq.delete("all")
+                hide_num_sq.create_rectangle(0, 0, 13, 13,
+                    fill=DARK if load_settings().get("hide_numbers") else BG,
+                    outline=MUTED, width=1)
+            _draw_hide_num()
+
+            def _toggle_hide_num(_):
+                cur = load_settings().get("hide_numbers", False)
+                save_settings("hide_numbers", not cur)
+                _draw_hide_num()
+                # Repaint the sidebar total/level numbers in place, without
+                # going through _refresh_sidebar (that would also fire the
+                # delta/trophy animation for a settings toggle).
+                _total = calculate_total_time()
+                _level = calculate_level(_total)
+                self._total_lbl.configure(text=f"{_total:.1f}", text_color=num_color(DARK, PANEL))
+                self._level_num_lbl.configure(text=f"{_level}", text_color=DARK)
+                if _level >= len(LEVEL_THRESHOLDS):
+                    self._next_lbl.configure(text="MAX LEVEL ⭐", text_color=MUTED)
+                else:
+                    _upper = LEVEL_THRESHOLDS[_level]
+                    self._next_lbl.configure(
+                        text=f"{format_hours(_upper - _total)}", text_color=num_color(MUTED, PANEL))
+                self._refresh_sidebar_level()
+                self._apply_hide_numbers_layout()
+                if self._active_view == "skills":
+                    self._refresh_skills()
+                elif self._active_view == "stats":
+                    self._refresh_stats()
+                elif self._active_view == "records":
+                    self._refresh_records()
+                elif self._active_view == "achievements":
+                    self._refresh_achievements()
+                elif self._active_view == "today":
+                    self._refresh_today()
+
+            hide_num_sq.bind("<Button-1>", _toggle_hide_num)
+            hide_num_row.winfo_children()[-1].bind("<Button-1>", _toggle_hide_num)
+
             _section(f, "Visible tabs")
             _TAB_LABELS = [
                 ("Today","today"),("Stats","stats"),("Skilltree","skills"),
@@ -1466,18 +1555,18 @@ class App(ctk.CTk):
     def _refresh_sidebar(self):
         total = calculate_total_time()
         level = calculate_level(total)
-        self._level_lbl.configure(text=f"LVL {level}")
+        self._level_num_lbl.configure(text=f"{level}", text_color=DARK)
 
         if level >= len(LEVEL_THRESHOLDS):
             self._lvl_bar.set(1)
-            self._next_lbl.configure(text="MAX LEVEL ⭐")
+            self._next_lbl.configure(text="MAX LEVEL ⭐", text_color=MUTED)
         else:
             lower = LEVEL_THRESHOLDS[level - 1] if level > 0 else 0
             upper = LEVEL_THRESHOLDS[level]
             frac  = max(0.0, min((total - lower) / (upper - lower), 1.0))
             self._lvl_bar.set(frac)
             self._next_lbl.configure(
-                text=f"{format_hours(upper - total)}")
+                text=f"{format_hours(upper - total)}", text_color=num_color(MUTED, PANEL))
 
         badge_path = os.path.join(BADGE_DIR, f"p{level}.png")
         if os.path.exists(badge_path):
@@ -1504,7 +1593,7 @@ class App(ctk.CTk):
             self._show_trophy(delta_str)
             self._flash_delta(delta_str)
         else:
-            self._total_lbl.configure(text=f"{total:.1f}")
+            self._total_lbl.configure(text=f"{total:.1f}", text_color=num_color(DARK, PANEL))
         self._prev_total = total
 
         # Streak
@@ -1517,31 +1606,50 @@ class App(ctk.CTk):
         if self._active_view == "today":
             self._refresh_today()
 
+    def _apply_hide_numbers_layout(self):
+        """Hide the (now-invisible-anyway) hour hero row and the streak row
+        in the sidebar footer when numbers are off, and tighten the
+        remaining LVL/progress-bar block into the freed space."""
+        hide = hide_numbers()
+        if hide:
+            if self._hero_row.winfo_ismapped():
+                self._hero_row.pack_forget()
+            if self._streak_row.winfo_ismapped():
+                self._streak_row.pack_forget()
+            self._mid_row.pack_configure(pady=(16, 2))
+        else:
+            if not self._hero_row.winfo_ismapped():
+                self._hero_row.pack(fill="x", before=self._mid_row)
+            if not self._streak_row.winfo_ismapped():
+                self._streak_row.pack(anchor="center", pady=(6, 0))
+            self._mid_row.pack_configure(pady=(10, 2))
+
     def _refresh_sidebar_level(self):
         hide = load_settings().get("hide_badges", False)
-        lvl_col = self._level_lbl.master
+        lvl_row = self._lvl_row
+        lvl_col = lvl_row.master
         mid = lvl_col.master
         if hide:
             self._badge_lbl.pack_forget()
             # unpack lvl_col, repack it filling the full mid width so it centers
             lvl_col.pack_forget()
             lvl_col.pack(fill="x", expand=True)
-            self._level_lbl.configure(
-                font=ctk.CTkFont(size=19, weight="bold"), anchor="center")
-            self._next_lbl.configure(
-                font=ctk.CTkFont(size=11), anchor="center")
-            self._level_lbl.pack_configure(anchor="center")
+            f = ctk.CTkFont(size=19, weight="bold")
+            self._level_lbl.configure(font=f)
+            self._level_num_lbl.configure(font=f)
+            self._next_lbl.configure(font=ctk.CTkFont(size=11), anchor="center")
+            lvl_row.pack_configure(anchor="center")
             self._next_lbl.pack_configure(anchor="center")
         else:
             self._badge_lbl.pack_forget()
             self._badge_lbl.pack(side="left")
             lvl_col.pack_forget()
             lvl_col.pack(side="left", padx=(8, 0), anchor="center")
-            self._level_lbl.configure(
-                font=ctk.CTkFont(size=15, weight="bold"), anchor="w")
-            self._next_lbl.configure(
-                font=ctk.CTkFont(size=10), anchor="w")
-            self._level_lbl.pack_configure(anchor="w")
+            f = ctk.CTkFont(size=15, weight="bold")
+            self._level_lbl.configure(font=f)
+            self._level_num_lbl.configure(font=f)
+            self._next_lbl.configure(font=ctk.CTkFont(size=10), anchor="w")
+            lvl_row.pack_configure(anchor="w")
             self._next_lbl.pack_configure(anchor="w")
 
     def _animate_streak_bump(self, step=0, steps=10):
@@ -1655,6 +1763,9 @@ class App(ctk.CTk):
         _slide_in()
 
     def _animate_odometer(self, start: float, end: float, steps: int, delay: int, step: int = 0):
+        if hide_numbers():
+            self._total_lbl.configure(text=f"{end:.1f}", text_color=PANEL)
+            return
         if step > steps:
             self._total_lbl.configure(text=f"{end:.1f}", text_color=DARK)
             return
@@ -2625,9 +2736,12 @@ class App(ctk.CTk):
                 date_lbl.pack(side="left", padx=(4, 0))
                 arr_lbl.bind("<Enter>", lambda e, d=date_lbl, t=_day_fmt: d.configure(text=t))
                 arr_lbl.bind("<Leave>", lambda e, d=date_lbl: d.configure(text=""))
-            cap_label = "MAX ⭐" if at_cap else f"LVL {lvl}"
-            mk_label(top, cap_label, size=14, weight="bold",
-                     color=card_text).pack(side="right")
+            if at_cap:
+                mk_label(top, "MAX ⭐", size=14, weight="bold",
+                         color=card_text).pack(side="right")
+            else:
+                mk_label(top, f"LVL {lvl}", size=14, weight="bold",
+                         color=card_text).pack(side="right")
 
             bar = ctk.CTkProgressBar(inner, height=6, corner_radius=3,
                                      progress_color=card_text, fg_color=card_border)
@@ -2636,10 +2750,12 @@ class App(ctk.CTk):
 
             stat = ctk.CTkFrame(inner, fg_color="transparent")
             stat.pack(fill="x")
-            mk_label(stat, f"{hours:.1f}h", color=card_text, size=12).pack(side="left")
+            mk_label(stat, f"{hours:.1f}h", color=num_color(card_text, card_bg),
+                     size=12).pack(side="left")
             if not at_cap:
-                mk_label(stat, f"→ {next_t}h LVL {lvl + 1}",
-                         color=card_text, size=12).pack(side="right")
+                mk_split_label(stat, [("→ ", False), (f"{next_t}h", True),
+                                       (f" LVL {lvl + 1}", False)],
+                                size=12, color=card_text, bg=card_bg).pack(side="right")
 
             if has_uncollected:
                 pending = lvl - conf_lvl
@@ -2767,7 +2883,7 @@ class App(ctk.CTk):
                         if badge_i > 0 and badge_i <= len(LEVEL_THRESHOLDS):
                             threshold_h = LEVEL_THRESHOLDS[badge_i - 1]
                             mk_label(d, f"≥{threshold_h}h",
-                                     size=12, color=MUTED).pack(pady=(2, 0))
+                                     size=12, color=num_color(MUTED, PANEL)).pack(pady=(2, 0))
                         arrow_lbl = ctk.CTkLabel(d, text="⌄", font=("Helvetica", 28),
                                                  text_color="#888880", fg_color="transparent",
                                                  cursor="")
@@ -2844,9 +2960,12 @@ class App(ctk.CTk):
                 date_lbl.pack(side="left", padx=(4, 0))
                 arr_lbl.bind("<Enter>", lambda e, d=date_lbl, t=_day_fmt: d.configure(text=t))
                 arr_lbl.bind("<Leave>", lambda e, d=date_lbl: d.configure(text=""))
-            cap_label = "MAX ⭐" if at_cap else f"LVL {lvl_s}"
-            mk_label(top, cap_label, size=14, weight="bold",
-                     color=card_text).pack(side="right")
+            if at_cap:
+                mk_label(top, "MAX ⭐", size=14, weight="bold",
+                         color=card_text).pack(side="right")
+            else:
+                mk_label(top, f"LVL {lvl_s}", size=14, weight="bold",
+                         color=card_text).pack(side="right")
 
             bar = progress_bar(inner, color=card_text)
             bar.pack(fill="x", pady=(8, 4))
@@ -2856,11 +2975,17 @@ class App(ctk.CTk):
             val_row.pack(fill="x")
             val_s = (f"{val:.1f}" if isinstance(val, float) and val != int(val)
                      else str(int(val)))
-            mk_label(val_row, f"{val_s}{unit}", color=card_text, size=12).pack(side="left")
+            # Only hours/% values are number-hidden here; plain counts (Sessions,
+            # Sessions > 30/60 min) and the "Total Minuten" unit stay visible.
+            _val_is_num = unit in ("h", "%")
+            mk_label(val_row, f"{val_s}{unit}",
+                     color=num_color(card_text, card_bg) if _val_is_num else card_text,
+                     size=12).pack(side="left")
             if not at_cap:
                 next_s = str(int(next_t)) if next_t == int(next_t) else f"{next_t:.0f}"
-                mk_label(val_row, f"→ {next_s}{unit} LVL {lvl_s + 1}",
-                         color=card_text, size=12).pack(side="right")
+                mk_split_label(val_row, [("→ ", False), (f"{next_s}{unit}", _val_is_num),
+                                          (f" LVL {lvl_s + 1}", False)],
+                                size=12, color=card_text, bg=card_bg).pack(side="right")
 
             if has_uncollected:
                 pending_s = lvl_s - conf_lvl
@@ -2980,7 +3105,7 @@ class App(ctk.CTk):
                 dd = datetime.strptime(ds, "%Y-%m-%d").strftime("%d-%m-%y")
                 txt = f"{dd}  ·  {mins / 60:.1f}h" if mins else f"{dd}  ·  —"
                 tip_x = max(50, min(event.x, canvas_w - 50))
-                canvas.create_text(tip_x, canvas_h - 2, text=txt, fill=TEXT,
+                canvas.create_text(tip_x, canvas_h - 2, text=txt, fill=num_color(TEXT, PANEL),
                                    font=("Helvetica", 10), anchor="s", tags="tip")
 
         canvas.bind("<Motion>", _hover)
@@ -3154,7 +3279,7 @@ class App(ctk.CTk):
                        else f"{d.strftime('%d-%m-%y')}  ·  —")
                 x_ctr = LM + (idx + 0.5) * btw
                 tip_x = max(50, min(x_ctr, canvas_w - 50))
-                canvas.create_text(tip_x, canvas_h - 4, text=txt, fill=TEXT,
+                canvas.create_text(tip_x, canvas_h - 4, text=txt, fill=num_color(TEXT, PANEL),
                                    font=("Helvetica", 10), anchor="s", tags="tip")
 
         canvas.bind("<Motion>", _hover)
@@ -3534,7 +3659,7 @@ class App(ctk.CTk):
                 lines = [date_str] + [f"{lbl}  {cum[idx]:.1f}h" for lbl, cum, _ in series]
                 txt = "\n".join(lines)
             tip_x = max(50, min(event.x, canvas_w - 50))
-            canvas.create_text(tip_x, canvas_h - 1, text=txt, fill=TEXT,
+            canvas.create_text(tip_x, canvas_h - 1, text=txt, fill=num_color(TEXT, PANEL),
                                font=("Helvetica", 10), anchor="s", tags="tip")
 
         canvas.bind("<Motion>", _hover)
@@ -3660,7 +3785,7 @@ class App(ctk.CTk):
                 txt = f"{lo:.1f}-{hi:.1f}h  ·  {cnt}d  ·  >{pct_above:.1f}% ({incl_cnt}d)"
                 x_ctr = LM + (idx + 0.5) * bucket_w
                 tip_x = max(50, min(x_ctr, canvas_w - 50))
-                tip_id = canvas.create_text(tip_x, canvas_h - 4, text=txt, fill=TEXT,
+                tip_id = canvas.create_text(tip_x, canvas_h - 4, text=txt, fill=num_color(TEXT, PANEL),
                                             font=("Helvetica", 10), anchor="s", tags="tip")
                 bbox = canvas.bbox(tip_id)
                 if bbox:
@@ -3802,7 +3927,10 @@ class App(ctk.CTk):
                         pct = int(hit[1] / tot * 100 + 0.5)
                         h_val = hit[1] / 60
                         h_str = f"{h_val:.1f}h" if h_val < 10 else f"{int(h_val)}h"
-                        slbl.configure(text=f"{hit[0]}  {pct}%  {h_str}")
+                        # hover-only tooltip mixes skill + %/h too tightly to split;
+                        # hide it as a whole when numbers are hidden
+                        slbl.configure(text=f"{hit[0]}  {pct}%  {h_str}",
+                                       text_color=num_color(MUTED, PANEL))
                     elif slbl is not None:
                         slbl.configure(text="")
 
@@ -3854,13 +3982,17 @@ class App(ctk.CTk):
             inner = ctk.CTkFrame(card, fg_color="transparent")
             inner.pack(fill="x", padx=20, pady=16)
 
-            # top row: time + date
+            # top row: time + date — with numbers hidden, show the date big instead
             top = ctk.CTkFrame(inner, fg_color="transparent")
             top.pack(fill="x")
-            mk_label(top, fmt_min_decimal(record["total_min"]), size=36,
-                     weight="bold", color=DARK).pack(side="left")
-            mk_label(top, fmt_date_short(record["label"]), size=13, color=MUTED).pack(
-                side="right", anchor="s", pady=(0, 6))
+            if hide_numbers():
+                mk_label(top, fmt_date_short(record["label"]), size=36,
+                         weight="bold", color=DARK).pack(side="left")
+            else:
+                mk_label(top, fmt_min_decimal(record["total_min"]), size=36,
+                         weight="bold", color=DARK).pack(side="left")
+                mk_label(top, fmt_date_short(record["label"]), size=13, color=MUTED).pack(
+                    side="right", anchor="s", pady=(0, 6))
 
             # skill breakdown bar + hover status
             hero_status = mk_label(inner, "", size=11, color=MUTED)
@@ -3885,7 +4017,7 @@ class App(ctk.CTk):
             mk_label(row, f"#{rank}", size=11, color=DIM,
                      weight="bold", width=32).grid(row=0, column=0, sticky="w", padx=(0, 4))
             mk_label(row, fmt_min_decimal(record["total_min"]), size=13,
-                     color=TEXT, width=60).grid(row=0, column=1, sticky="w")
+                     color=num_color(TEXT), width=60).grid(row=0, column=1, sticky="w")
 
             lbl_text = fmt_date_short(record.get("label", ""))
             mk_label(row, lbl_text, size=11, color=DIM, width=70).grid(
@@ -3933,7 +4065,8 @@ class App(ctk.CTk):
                             pct = int(hit[1] / tot * 100 + 0.5)
                             h_val = hit[1] / 60
                             h_str = f"{h_val:.1f}h" if h_val < 10 else f"{int(h_val)}h"
-                            slbl.configure(text=f"{hit[0]}  {pct}%  {h_str}")
+                            slbl.configure(text=f"{hit[0]}  {pct}%  {h_str}",
+                                           text_color=num_color(MUTED))
                         elif slbl is not None:
                             slbl.configure(text="")
 
@@ -4079,9 +4212,11 @@ class App(ctk.CTk):
             mk_label(inner, lbl.upper(), size=9, weight="bold", color=DIM).pack(anchor="w")
             if records:
                 r = records[0]
-                mk_label(inner, fmt_min_decimal(r["total_min"]), size=28,
-                         weight="bold", color=DARK).pack(anchor="w", pady=(4, 0))
-                mk_label(inner, fmt_date_short(r["label"]), size=11, color=MUTED).pack(anchor="w")
+                if not hide_numbers():
+                    mk_label(inner, fmt_min_decimal(r["total_min"]), size=28,
+                             weight="bold", color=DARK).pack(anchor="w", pady=(4, 0))
+                mk_label(inner, fmt_date_short(r["label"]), size=11, color=MUTED).pack(
+                    anchor="w", pady=(10, 0) if hide_numbers() else 0)
                 top_status = mk_label(inner, "", size=11, color=MUTED)
                 draw_bar(inner, r.get("breakdown", {}), r["total_min"], height=5,
                          status_lbl=top_status)
@@ -4391,7 +4526,7 @@ class App(ctk.CTk):
             def get(self): return self._r._lb_period_val
         self._lb_period = _LbPeriod(self)
 
-        self._lb_sum = mk_label(view, "", color=MUTED, size=12)
+        self._lb_sum = mk_split_label(view, [("", False)], color=MUTED, size=12)
         self._lb_sum.pack(anchor="e", padx=22, pady=(4, 2))
 
         self._lb_scroll = ctk.CTkScrollableFrame(
@@ -4474,8 +4609,9 @@ class App(ctk.CTk):
             filtered.append((dur, dt, skill or "", intention or ""))
 
         total = sum(d for d, *_ in filtered)
-        self._lb_sum.configure(
-            text=f"Σ {total / 60:.1f}h · {len(filtered)} sessions")
+        set_split_text(self._lb_sum, [
+            ("Σ ", False), (f"{total / 60:.1f}h", True), (f" · {len(filtered)} sessions", False),
+        ], color=MUTED, size=12)
 
         filtered.sort(key=lambda x: x[0], reverse=True)
         _medal_files = ["medal_gold.png", "medal_silver.png", "medal_copper.png"]
@@ -4826,7 +4962,8 @@ class App(ctk.CTk):
             if face_state[idx] == "stats":
                 total_h = slot.get("total_seconds", 0.0) / 3600
                 plays = slot.get("play_count", 0)
-                mk_label(tile, f"{total_h:.1f}h played", size=11, color=MUTED).place(
+                mk_split_label(tile, [(f"{total_h:.1f}h", True), (" played", False)],
+                                size=11, color=MUTED, bg=CARD).place(
                     relx=0.5, rely=0.4, anchor="center")
                 mk_label(tile, f"{plays}x listened", size=11, color=MUTED).place(
                     relx=0.5, rely=0.56, anchor="center")
@@ -5100,7 +5237,8 @@ class App(ctk.CTk):
         left = ctk.CTkFrame(inner, fg_color="transparent")
         left.grid(row=0, column=0, sticky="ew")
         total_h = d["total_min"] / 60
-        mk_label(left, f"{total_h:.1f}h", size=42, weight="bold", color=DARK).pack(anchor="w")
+        mk_label(left, f"{total_h:.1f}h", size=42, weight="bold",
+                 color=num_color(DARK, PANEL)).pack(anchor="w")
         rank_detail = None
         if d["best_day_min"] > 0:
             BAR_H   = 4
@@ -5172,13 +5310,14 @@ class App(ctk.CTk):
 
                 def _on_move(e, segs=segments, ftot=tot, rec=_rec_txt, wr=W, ddr=dr):
                     if abs(e.x - (wr - ddr)) <= ddr + 4:
-                        skill_lbl.configure(text=rec)
+                        skill_lbl.configure(text=rec, text_color=num_color(DIM, PANEL))
                         return
                     hit = next(((sk, m) for sk, m, xa, xb in segs if xa <= e.x <= xb), None)
                     if hit:
                         pct  = hit[1] / ftot * 100
                         hval = hit[1] / 60
-                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h")
+                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h",
+                                            text_color=num_color(DIM, PANEL))
                     else:
                         skill_lbl.configure(text="")
 
@@ -5200,11 +5339,12 @@ class App(ctk.CTk):
             rank_detail = mk_label(bottom_row, "", size=10, color=DIM)
             rank_detail.pack(side="right")
 
-        if d["percentile"] is not None:
+        if not hide_numbers() and d["percentile"] is not None:
             top_pct = max(0.01, 100 - d["percentile"])
             right = ctk.CTkFrame(inner, fg_color="transparent")
             right.grid(row=0, column=1, sticky="ne", padx=(16, 0))
-            mk_label(right, f"top {top_pct:.2f}%", size=20, weight="bold", color="#4ade80").pack(anchor="e")
+            mk_split_label(right, [("top ", False), (f"{top_pct:.2f}%", True)],
+                            size=20, weight="bold", color="#4ade80", bg=PANEL).pack(anchor="e")
             if d.get("day_rank") is not None:
                 rank_lbl = mk_label(right, f"#{d['day_rank']}", size=11, color=DIM)
                 rank_lbl.pack(anchor="e", pady=(2, 0))
@@ -5351,7 +5491,7 @@ class App(ctk.CTk):
                 line1 = f"{dur/60:.1f}h  {sk}" if sk else f"{dur/60:.1f}h"
                 line2 = f"{fmt(start_m)} - {fmt(end_m)}"
                 tip_x = min(max(e.x, 35), tl_canvas.winfo_width() - 35)
-                tl_canvas.create_text(tip_x, 2, text=line1, fill=TEXT,
+                tl_canvas.create_text(tip_x, 2, text=line1, fill=num_color(TEXT, PANEL),
                                       font=("Helvetica", 10), anchor="n", tags="tl_tip")
                 tl_canvas.create_text(tip_x, 15, text=line2, fill=TEXT,
                                       font=("Helvetica", 10), anchor="n", tags="tl_tip")
@@ -5483,7 +5623,7 @@ class App(ctk.CTk):
                 line1 = f"{dur/60:.1f}h  {sk}" if sk else f"{dur/60:.1f}h"
                 line2 = f"{fmt(start_m)} - {fmt(end_m)}"
                 tip_x = min(max(e.x, 35), full_canvas.winfo_width() - 35)
-                full_canvas.create_text(tip_x, 2, text=line1, fill=TEXT,
+                full_canvas.create_text(tip_x, 2, text=line1, fill=num_color(TEXT, PANEL),
                                         font=("Helvetica", 10), anchor="n", tags="tl_tip")
                 full_canvas.create_text(tip_x, 15, text=line2, fill=TEXT,
                                         font=("Helvetica", 10), anchor="n", tags="tl_tip")
@@ -5523,12 +5663,9 @@ class App(ctk.CTk):
             for sk, mins in sorted(d["skill_breakdown"].items(), key=lambda x: -x[1]):
                 pill = ctk.CTkFrame(pills, fg_color=CARD, corner_radius=12)
                 pill.pack(side="left", padx=(0, 6), pady=2)
-                ctk.CTkLabel(
-                    pill,
-                    text=f"{sk}  {mins/60:.1f}h",
-                    text_color=_skill_color(sk),
-                    font=ctk.CTkFont(size=12, weight="bold"),
-                ).pack(padx=10, pady=5)
+                mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
+                                size=12, weight="bold", color=_skill_color(sk),
+                                bg=CARD).pack(padx=10, pady=5)
 
         # ── Daily average + percentile ruler ─────────────────────────────────
         avg_card = mk_card(sc)
@@ -5603,7 +5740,7 @@ class App(ctk.CTk):
                     )
                     ruler_canvas.create_text(
                         tx, LINE_Y + 14, text=f"{top_pct}%",
-                        fill=tick_color, font=("Helvetica", 9),
+                        fill=num_color(tick_color, PANEL), font=("Helvetica", 9),
                         anchor="center",
                     )
                     _tick_zones.append((tx, need_min, top_pct))
@@ -5643,14 +5780,14 @@ class App(ctk.CTk):
                     tip_x = min(max(today_x_now, 24), W - 24)
                     ruler_canvas.create_text(
                         tip_x, 8, text=f"{total_min / 60:.1f}h",
-                        fill=DARK, font=("Helvetica", 10),
+                        fill=num_color(DARK, PANEL), font=("Helvetica", 10),
                         anchor="center", tags="ruler_tip",
                     )
                     if d.get("percentile") is not None:
                         top_pct = max(0.01, 100 - d["percentile"])
                         ruler_canvas.create_text(
                             tip_x, 21, text=f"{top_pct:.2f}%",
-                            fill=DIM, font=("Helvetica", 8),
+                            fill=num_color(DIM, PANEL), font=("Helvetica", 8),
                             anchor="center", tags="ruler_tip",
                         )
                     return
@@ -5664,7 +5801,7 @@ class App(ctk.CTk):
                         tip_x = min(max(avg_x_now, 30), W - 30)
                         ruler_canvas.create_text(
                             tip_x, 6, text=tip,
-                            fill=DARK, font=("Helvetica", 10),
+                            fill=num_color(DARK, PANEL), font=("Helvetica", 10),
                             anchor="center", tags="ruler_tip",
                         )
                         return
@@ -5680,7 +5817,7 @@ class App(ctk.CTk):
                         tip_x = min(max(tx, 24), W - 24)
                         ruler_canvas.create_text(
                             tip_x, 6, text=tip,
-                            fill=DARK, font=("Helvetica", 10),
+                            fill=num_color(DARK, PANEL), font=("Helvetica", 10),
                             anchor="center", tags="ruler_tip",
                         )
                         break
@@ -5713,7 +5850,8 @@ class App(ctk.CTk):
         left = ctk.CTkFrame(inner, fg_color="transparent")
         left.grid(row=0, column=0, sticky="ew")
         total_h = d["total_min"] / 60
-        mk_label(left, f"{total_h:.1f}h", size=42, weight="bold", color=DARK).pack(anchor="w")
+        mk_label(left, f"{total_h:.1f}h", size=42, weight="bold",
+                 color=num_color(DARK, PANEL)).pack(anchor="w")
         rank_detail = None
         if d["best_period_min"] > 0:
             BAR_H, DOT_R = 4, 5
@@ -5776,13 +5914,14 @@ class App(ctk.CTk):
 
                 def _on_move(e, segs=segments, ftot=tot, rec=_rec_txt, wr=W, ddr=dr):
                     if abs(e.x - (wr - ddr)) <= ddr + 4:
-                        skill_lbl.configure(text=rec)
+                        skill_lbl.configure(text=rec, text_color=num_color(DIM, PANEL))
                         return
                     hit = next(((sk, m) for sk, m, xa, xb in segs if xa <= e.x <= xb), None)
                     if hit:
                         pct = hit[1] / ftot * 100
                         hval = hit[1] / 60
-                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h")
+                        skill_lbl.configure(text=f"{hit[0]}  {pct:.0f}%  {hval:.1f}h",
+                                            text_color=num_color(DIM, PANEL))
                     else:
                         skill_lbl.configure(text="")
 
@@ -5804,11 +5943,12 @@ class App(ctk.CTk):
             rank_detail = mk_label(bottom_row, "", size=10, color=DIM)
             rank_detail.pack(side="right")
 
-        if d["percentile"] is not None:
+        if not hide_numbers() and d["percentile"] is not None:
             top_pct = max(0.01, 100 - d["percentile"])
             right = ctk.CTkFrame(inner, fg_color="transparent")
             right.grid(row=0, column=1, sticky="ne", padx=(16, 0))
-            mk_label(right, f"top {top_pct:.2f}%", size=20, weight="bold", color="#4ade80").pack(anchor="e")
+            mk_split_label(right, [("top ", False), (f"{top_pct:.2f}%", True)],
+                            size=20, weight="bold", color="#4ade80", bg=PANEL).pack(anchor="e")
             if d.get("period_rank") is not None:
                 rank_lbl = mk_label(right, f"#{d['period_rank']}", size=11, color=DIM)
                 rank_lbl.pack(anchor="e", pady=(2, 0))
@@ -5824,51 +5964,54 @@ class App(ctk.CTk):
                             _w.bind("<Leave>", _hide)
 
         # ── Streak / unbeaten / sessions / days-worked row ──────────────────────
-        row2 = ctk.CTkFrame(sc, fg_color="transparent")
-        row2.pack(fill="x", padx=16, pady=(0, 8))
-        for col in range(4):
-            row2.columnconfigure(col, weight=1, uniform="stat")
+        # Pure counts, no h/%, but still "number go up" stat tiles — hidden
+        # entirely (not just color-hidden) when numbers are off.
+        if not hide_numbers():
+            row2 = ctk.CTkFrame(sc, fg_color="transparent")
+            row2.pack(fill="x", padx=16, pady=(0, 8))
+            for col in range(4):
+                row2.columnconfigure(col, weight=1, uniform="stat")
 
-        s_card = mk_card(row2)
-        s_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
-        s_in = ctk.CTkFrame(s_card, fg_color="transparent")
-        s_in.pack(expand=True, fill="both", padx=10, pady=18)
-        _s_row = ctk.CTkFrame(s_in, fg_color="transparent")
-        _s_row.pack()
-        _flame_path3 = os.path.join(os.path.dirname(__file__), "images", "flame.png")
-        if os.path.exists(_flame_path3):
-            try:
-                _fi3 = Image.open(_flame_path3).resize((24, 24), Image.Resampling.LANCZOS)
-                _flame_img3 = ctk.CTkImage(_fi3, size=(24, 24))
-                ctk.CTkLabel(_s_row, image=_flame_img3, text="").pack(side="left", padx=(0, 4))
-            except Exception:
+            s_card = mk_card(row2)
+            s_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+            s_in = ctk.CTkFrame(s_card, fg_color="transparent")
+            s_in.pack(expand=True, fill="both", padx=10, pady=18)
+            _s_row = ctk.CTkFrame(s_in, fg_color="transparent")
+            _s_row.pack()
+            _flame_path3 = os.path.join(os.path.dirname(__file__), "images", "flame.png")
+            if os.path.exists(_flame_path3):
+                try:
+                    _fi3 = Image.open(_flame_path3).resize((24, 24), Image.Resampling.LANCZOS)
+                    _flame_img3 = ctk.CTkImage(_fi3, size=(24, 24))
+                    ctk.CTkLabel(_s_row, image=_flame_img3, text="").pack(side="left", padx=(0, 4))
+                except Exception:
+                    mk_label(_s_row, "🔥", size=24).pack(side="left", padx=(0, 4))
+            else:
                 mk_label(_s_row, "🔥", size=24).pack(side="left", padx=(0, 4))
-        else:
-            mk_label(_s_row, "🔥", size=24).pack(side="left", padx=(0, 4))
-        mk_label(_s_row, str(d["best_streak_in_period"]), size=24, weight="bold", color=DARK).pack(side="left")
-        mk_label(s_in, "best streak", size=11, color=MUTED).pack(pady=(4, 0))
+            mk_label(_s_row, str(d["best_streak_in_period"]), size=24, weight="bold", color=DARK).pack(side="left")
+            mk_label(s_in, "best streak", size=11, color=MUTED).pack(pady=(4, 0))
 
-        ub = d.get("period_unbeaten", 0)
-        ub_card = mk_card(row2)
-        ub_card.grid(row=0, column=1, sticky="nsew", padx=(5, 5))
-        ub_in = ctk.CTkFrame(ub_card, fg_color="transparent")
-        ub_in.pack(expand=True, fill="both", padx=10, pady=18)
-        mk_label(ub_in, str(ub) if ub else "—", size=24, weight="bold", color=DARK).pack()
-        mk_label(ub_in, "longest unbeaten", size=11, color=MUTED).pack(pady=(4, 0))
+            ub = d.get("period_unbeaten", 0)
+            ub_card = mk_card(row2)
+            ub_card.grid(row=0, column=1, sticky="nsew", padx=(5, 5))
+            ub_in = ctk.CTkFrame(ub_card, fg_color="transparent")
+            ub_in.pack(expand=True, fill="both", padx=10, pady=18)
+            mk_label(ub_in, str(ub) if ub else "—", size=24, weight="bold", color=DARK).pack()
+            mk_label(ub_in, "longest unbeaten", size=11, color=MUTED).pack(pady=(4, 0))
 
-        ss_card = mk_card(row2)
-        ss_card.grid(row=0, column=2, sticky="nsew", padx=(5, 5))
-        ss_in = ctk.CTkFrame(ss_card, fg_color="transparent")
-        ss_in.pack(expand=True, fill="both", padx=10, pady=18)
-        mk_label(ss_in, str(d["sessions"]), size=24, weight="bold", color=DARK).pack()
-        mk_label(ss_in, "sessions", size=11, color=MUTED).pack(pady=(4, 0))
+            ss_card = mk_card(row2)
+            ss_card.grid(row=0, column=2, sticky="nsew", padx=(5, 5))
+            ss_in = ctk.CTkFrame(ss_card, fg_color="transparent")
+            ss_in.pack(expand=True, fill="both", padx=10, pady=18)
+            mk_label(ss_in, str(d["sessions"]), size=24, weight="bold", color=DARK).pack()
+            mk_label(ss_in, "sessions", size=11, color=MUTED).pack(pady=(4, 0))
 
-        dw_card = mk_card(row2)
-        dw_card.grid(row=0, column=3, sticky="nsew", padx=(5, 0))
-        dw_in = ctk.CTkFrame(dw_card, fg_color="transparent")
-        dw_in.pack(expand=True, fill="both", padx=10, pady=18)
-        mk_label(dw_in, f"{d['days_worked']}/{d['days_in_period']}", size=24, weight="bold", color=DARK).pack()
-        mk_label(dw_in, "days worked", size=11, color=MUTED).pack(pady=(4, 0))
+            dw_card = mk_card(row2)
+            dw_card.grid(row=0, column=3, sticky="nsew", padx=(5, 0))
+            dw_in = ctk.CTkFrame(dw_card, fg_color="transparent")
+            dw_in.pack(expand=True, fill="both", padx=10, pady=18)
+            mk_label(dw_in, f"{d['days_worked']}/{d['days_in_period']}", size=24, weight="bold", color=DARK).pack()
+            mk_label(dw_in, "days worked", size=11, color=MUTED).pack(pady=(4, 0))
 
         # ── Bar chart (day-by-day, or week-by-week for Year) ────────────────────
         bar_card = mk_card(sc)
@@ -5971,7 +6114,7 @@ class App(ctk.CTk):
                     line1 = f"{mins/60:.1f}h" if mins else "—"
                 line2 = lbl_dt.strftime("%d-%m-%y")
                 tip_x = min(max(e.x, 40), bars_canvas.winfo_width() - 40)
-                bars_canvas.create_text(tip_x, 2, text=line1, fill=TEXT,
+                bars_canvas.create_text(tip_x, 2, text=line1, fill=num_color(TEXT, PANEL),
                                         font=("Helvetica", 10), anchor="n", tags="bars_tip")
                 bars_canvas.create_text(tip_x, 15, text=line2, fill=TEXT,
                                         font=("Helvetica", 10), anchor="n", tags="bars_tip")
@@ -5999,12 +6142,9 @@ class App(ctk.CTk):
             for sk, mins in sorted(d["skill_breakdown"].items(), key=lambda x: -x[1]):
                 pill = ctk.CTkFrame(pills, fg_color=CARD, corner_radius=12)
                 pill.pack(side="left", padx=(0, 6), pady=2)
-                ctk.CTkLabel(
-                    pill,
-                    text=f"{sk}  {mins/60:.1f}h",
-                    text_color=_skill_color(sk),
-                    font=ctk.CTkFont(size=12, weight="bold"),
-                ).pack(padx=10, pady=5)
+                mk_split_label(pill, [(f"{sk}  ", False), (f"{mins/60:.1f}h", True)],
+                                size=12, weight="bold", color=_skill_color(sk),
+                                bg=CARD).pack(padx=10, pady=5)
 
         # ── Period average + percentile ruler ────────────────────────────────
         avg_card = mk_card(sc)
@@ -6076,7 +6216,7 @@ class App(ctk.CTk):
                         tick_color = DIM
                     ruler_canvas.create_line(tx, LINE_Y - 6, tx, LINE_Y + 6, fill=tick_color, width=1)
                     ruler_canvas.create_text(tx, LINE_Y + 14, text=f"{top_pct}%",
-                                             fill=tick_color, font=("Helvetica", 9), anchor="center")
+                                             fill=num_color(tick_color, PANEL), font=("Helvetica", 9), anchor="center")
                     _tick_zones.append((tx, need_min, top_pct))
 
                 if avg_min > 0:
@@ -6104,12 +6244,12 @@ class App(ctk.CTk):
                 if today_x_now is not None and abs(e.x - today_x_now) <= RADIUS:
                     tip_x = min(max(today_x_now, 24), W - 24)
                     ruler_canvas.create_text(tip_x, 8, text=f"{total_min / 60:.1f}h",
-                                             fill=DARK, font=("Helvetica", 10),
+                                             fill=num_color(DARK, PANEL), font=("Helvetica", 10),
                                              anchor="center", tags="ruler_tip")
                     if d.get("percentile") is not None:
                         top_pct = max(0.01, 100 - d["percentile"])
                         ruler_canvas.create_text(tip_x, 21, text=f"{top_pct:.2f}%",
-                                                 fill=DIM, font=("Helvetica", 8),
+                                                 fill=num_color(DIM, PANEL), font=("Helvetica", 8),
                                                  anchor="center", tags="ruler_tip")
                     return
 
@@ -6119,7 +6259,7 @@ class App(ctk.CTk):
                     if not overlapping:
                         tip = f"{avg_min / 60:.1f}h ⌀"
                         tip_x = min(max(avg_x_now, 30), W - 30)
-                        ruler_canvas.create_text(tip_x, 6, text=tip, fill=DARK,
+                        ruler_canvas.create_text(tip_x, 6, text=tip, fill=num_color(DARK, PANEL),
                                                  font=("Helvetica", 10),
                                                  anchor="center", tags="ruler_tip")
                         return
@@ -6132,7 +6272,7 @@ class App(ctk.CTk):
                             gap_h = (need_min - total_min) / 60
                             tip = f"+{gap_h:.1f}h"
                         tip_x = min(max(tx, 24), W - 24)
-                        ruler_canvas.create_text(tip_x, 6, text=tip, fill=DARK,
+                        ruler_canvas.create_text(tip_x, 6, text=tip, fill=num_color(DARK, PANEL),
                                                  font=("Helvetica", 10),
                                                  anchor="center", tags="ruler_tip")
                         break
